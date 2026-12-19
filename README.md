@@ -14,4 +14,12 @@ A realistic browser racing game built with HTML5 Canvas and Web Audio.
 
 ## Playing
 
-Open `game.html` in any modern browser. No build step or dependencies required.
+Open `index.html` in any modern browser. No build step or dependencies required.
+
+Controls: **W/↑** throttle · **S/↓** brake · **A D/← →** steer · **SPACE** handbrake · **ESC** pause · **M** mute
+
+## Tech
+
+- `index.html` / `style.css` — UI, HUD, menus
+- `game.js` — track spline, car physics, AI drivers, lap/record logic, Web Audio sound engine
+- Progress (stars, unlocks, records) is saved to `localStorage`
