@@ -48,6 +48,8 @@ h2 { font-size: 34px; font-style: italic; letter-spacing: 2px; }
 .big-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .big-btn.danger { background: linear-gradient(135deg, #4a1d22, #5c262c); border-color: #7d3a42; }
 .big-btn.selected { border-color: #40c4ff; box-shadow: 0 0 14px rgba(64, 196, 255, 0.4); }
+#btn-owner { width: min(1000px, 94vw); }
+#btn-owner.owner-on { background: linear-gradient(135deg, #4a3a12, #5c4a1d); border-color: #8d6e1f; color: #ffd54f; }
 
 .back-btn { margin-top: 8px; width: min(420px, 90vw); }
 
@@ -101,10 +103,13 @@ h2 { font-size: 34px; font-style: italic; letter-spacing: 2px; }
 #hud-progress { height: 100%; width: 0%; background: linear-gradient(90deg, #40c4ff, #7e57c2); transition: width 0.2s linear; }
 
 .hud-chip {
-  background: rgba(16, 26, 34, 0.85); border: 1px solid #2f4558; border-radius: 8px;
-  padding: 6px 12px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  background: rgba(10, 14, 18, 0.78); border: 1px solid #2f4558; border-radius: 6px;
+  padding: 6px 12px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+  white-space: nowrap; letter-spacing: 1px; text-transform: uppercase;
+  backdrop-filter: blur(4px);
 }
+#hud-lap, #hud-pos { font-size: 20px; font-style: italic; font-weight: 800; color: #40c4ff; }
+#hud-times .hud-chip span { color: #e8eef2; margin-left: 6px; }
 
 #hud-times { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
 
