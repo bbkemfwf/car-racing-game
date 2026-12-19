@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Async Rush — Car Racing Game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="hud-top">
+    <div id="hud-lap" class="hud-chip">LAP 1/3</div>
+    <div id="hud-progress-wrap"><div id="hud-progress"></div></div>
+    <div id="hud-pos" class="hud-chip">POS 1/4</div>
+  </div>
+  <div id="hud-times">
+    <div class="hud-chip">LAP <span id="hud-laptime">0:00.00</span></div>
+    <div class="hud-chip">BEST <span id="hud-bestlap">--:--.--</span></div>
+    <div class="hud-chip">TOTAL <span id="hud-total">0:00.00</span></div>
+  </div>
+  <div id="hud-bottom">
+    <div id="hud-speedbox" class="hud-chip">
+      <div id="hud-gear">N</div>
+      <div id="hud-speed">0 <small>km/h</small></div>
+      <div class="bar rpm-bar"><div id="hud-rpm"></div></div>
+    </div>
+    <canvas id="minimap" width="180" height="180"></canvas>
+  </div>
+  <div id="hud-buttons">
+    <button id="btn-mute" class="icon-btn" title="Mute (M)">🔊</button>
+    <button id="btn-pause" class="icon-btn" title="Pause (Esc)">⏸</button>
+  </div>
+  <div id="hud-message"></div>
+</div>
+
+<div id="countdown" class="hidden"><div id="countdown-text"></div></div>
+
+<div id="screen-menu" class="screen">
+  <h1 class="title">ASYNC<span>RUSH</span></h1>
+  <p class="subtitle">Arcade racing · drifts · bots · unlockable cars</p>
+  <div class="menu-stars">⭐ <span id="menu-stars">0</span> stars</div>
+  <div class="menu-buttons">
+    <button id="btn-race" class="big-btn">🏁 Race — 3 laps vs 3 bots</button>
+    <button id="btn-tt" class="big-btn">⏱️ Time Trial — chase your records</button>
+    <button id="btn-garage" class="big-btn">🚗 Garage</button>
+    <button id="btn-records" class="big-btn">🏆 Records</button>
+  </div>
+  <div class="menu-best">Best lap: <span id="menu-bestlap">--:--.--</span> &nbsp;·&nbsp; Best race: <span id="menu-bestrace">--:--.--</span></div>
+  <div class="menu-controls">Controls: W/↑ throttle · S/↓ brake · A D/← → steer · SPACE handbrake · ESC pause · M mute</div>
+</div>
+
+<div id="screen-garage" class="screen hidden">
+  <h2>🚗 Garage</h2>
+  <div id="garage-stars" class="menu-stars">⭐ 0 stars</div>
+  <div id="garage-next">
+    <div id="garage-next-label"></div>
+    <div class="bar"><div id="garage-next-bar"></div></div>
+  </div>
+  <div id="garage-cars"></div>
+  <button class="big-btn back-btn" data-back="menu">← Back</button>
+</div>
+
+<div id="screen-records" class="screen hidden">
+  <h2>🏆 Records</h2>
+  <div class="records-grid">
+    <div class="record-card"><div class="record-label">Best lap</div><div id="rec-bestlap" class="record-value">--:--.--</div></div>
+    <div class="record-card"><div class="record-label">Best race (3 laps)</div><div id="rec-bestrace" class="record-value">--:--.--</div></div>
+    <div class="record-card"><div class="record-label">Races finished</div><div id="rec-races" class="record-value">0</div></div>
+    <div class="record-card"><div class="record-label">Wins</div><div id="rec-wins" class="record-value">0</div></div>
+  </div>
+  <button id="btn-reset-records" class="big-btn danger">Reset records &amp; unlocks</button>
+  <button class="big-btn back-btn" data-back="menu">← Back</button>
+</div>
+
+<div id="screen-pause" class="screen hidden">
+  <h2>⏸ Paused</h2>
+  <div class="menu-buttons">
+    <button id="btn-resume" class="big-btn">Resume</button>
+    <button id="btn-restart" class="big-btn">Restart</button>
+    <button id="btn-quit" class="big-btn">Quit to menu</button>
+  </div>
+</div>
+
+<div id="screen-results" class="screen hidden">
+  <h2 id="results-title">Results</h2>
+  <div id="results-rows"></div>
+  <div id="results-stars"></div>
+  <div id="results-unlocks"></div>
+  <div class="menu-buttons">
+    <button id="btn-again" class="big-btn">🔁 Race again</button>
+    <button class="big-btn" data-back="menu">← Menu</button>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>

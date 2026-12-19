@@ -1,0 +1,1004 @@
+'use strict';
+
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function angleDiff(a, b) {
+  let d = (b - a) % TAU;
+  if (d > Math.PI) d -= TAU;
+  if (d < -Math.PI) d += TAU;
+  return d;
+}
+
+function fmtTime(t) {
+  if (t == null || !isFinite(t)) return '--:--.--';
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  const cs = Math.floor((t * 100) % 100);
+  return m + ':' + String(s).padStart(2, '0') + '.' + String(cs).padStart(2, '0');
+}
+
+const SAVE_KEY = 'asyncRushSave_v1';
+const DEFAULT_SAVE = {
+  stars: 0, unlocked: ['hatch'], selected: 'hatch',
+  bestLap: null, bestRace: null, races: 0, wins: 0, muted: false,
+};
+const Save = {
+  data: null,
+  load() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      this.data = Object.assign({}, DEFAULT_SAVE, raw ? JSON.parse(raw) : {});
+    } catch (e) {
+      this.data = Object.assign({}, DEFAULT_SAVE);
+    }
+    if (!Array.isArray(this.data.unlocked) || !this.data.unlocked.length) this.data.unlocked = ['hatch'];
+    if (!CARS.some(c => c.id === this.data.selected && this.data.unlocked.includes(c.id))) {
+      this.data.selected = 'hatch';
+    }
+  },
+  save() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { /* storage unavailable */ }
+  },
+};
+
+const CARS = [
+  { id: 'hatch', name: 'Rusty Hatch', unlockStars: 0, maxSpeed: 250, accel: 95, handling: 2.7, grip: 8.0, color: '#90a4ae',
+    desc: 'Your reliable first car. Light, nimble, easy to drift.' },
+  { id: 'coupe', name: 'Street Coupe', unlockStars: 3, maxSpeed: 300, accel: 120, handling: 2.9, grip: 8.8, color: '#42a5f5',
+    desc: 'Balanced tarmac missile. Quick everywhere.' },
+  { id: 'muscle', name: 'Muscle Car', unlockStars: 8, maxSpeed: 345, accel: 150, handling: 2.5, grip: 8.2, color: '#ef5350',
+    desc: 'Brutal acceleration. Rewards brave right feet.' },
+  { id: 'super', name: 'Supercar', unlockStars: 15, maxSpeed: 395, accel: 175, handling: 3.2, grip: 10.5, color: '#ffca28',
+    desc: 'High-downforce weapon. Corners like it is on rails.' },
+  { id: 'hyper', name: 'Hypercar', unlockStars: 25, maxSpeed: 450, accel: 205, handling: 3.5, grip: 12.0, color: '#ab47bc',
+    desc: 'The endgame. 300+ km/h of pure attitude.' },
+];
+function carDef(id) { return CARS.find(c => c.id === id) || CARS[0]; }
+Save.load();
+
+function catmull(p0, p1, p2, p3, t) {
+  const t2 = t * t, t3 = t2 * t;
+  return {
+    x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+    y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+  };
+}
+
+class Track {
+  constructor() {
+    const N = 26, cx = 900, cy = 700;
+    const ctrl = [];
+    for (let i = 0; i < N; i++) {
+      const th = (i / N) * TAU;
+      const r = 520 + 150 * Math.sin(3 * th + 0.5) + 60 * Math.cos(5 * th);
+      ctrl.push({ x: cx + r * Math.cos(th), y: cy + r * Math.sin(th) });
+    }
+    const dense = [];
+    for (let i = 0; i < N; i++) {
+      const p0 = ctrl[(i - 1 + N) % N], p1 = ctrl[i], p2 = ctrl[(i + 1) % N], p3 = ctrl[(i + 2) % N];
+      for (let j = 0; j < 40; j++) dense.push(catmull(p0, p1, p2, p3, j / 40));
+    }
+    const cum = [0];
+    for (let i = 1; i <= dense.length; i++) {
+      const a = dense[i - 1], b = dense[i % dense.length];
+      cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    this.length = cum[dense.length];
+    this.ds = 6;
+    const n = Math.floor(this.length / this.ds);
+    this.samples = [];
+    let seg = 0;
+    for (let i = 0; i < n; i++) {
+      const s = i * this.ds;
+      while (seg < dense.length - 1 && cum[seg + 1] < s) seg++;
+      const a = dense[seg], b = dense[(seg + 1) % dense.length];
+      const segLen = cum[seg + 1] - cum[seg] || 1;
+      const t = clamp((s - cum[seg]) / segLen, 0, 1);
+      this.samples.push({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), s, tx: 0, ty: 0, nx: 0, ny: 0, curv: 0 });
+    }
+    const n2 = this.samples.length;
+    for (let i = 0; i < n2; i++) {
+      const prev = this.samples[(i - 1 + n2) % n2], next = this.samples[(i + 1) % n2];
+      const sm = this.samples[i];
+      const dx = next.x - prev.x, dy = next.y - prev.y;
+      const len = Math.hypot(dx, dy) || 1;
+      sm.tx = dx / len; sm.ty = dy / len;
+      sm.nx = -sm.ty; sm.ny = sm.tx;
+    }
+    for (let i = 0; i < n2; i++) {
+      const prev = this.samples[(i - 1 + n2) % n2], next = this.samples[(i + 1) % n2];
+      const h0 = Math.atan2(prev.ty, prev.tx), h1 = Math.atan2(next.ty, next.tx);
+      this.samples[i].curv = angleDiff(h0, h1) / (2 * this.ds);
+    }
+    this.width = 150;
+  }
+
+  wrapS(s) { return ((s % this.length) + this.length) % this.length; }
+
+  pointAtDistance(s) {
+    s = this.wrapS(s);
+    const f = s / this.ds;
+    const i = Math.floor(f) % this.samples.length;
+    const j = (i + 1) % this.samples.length;
+    const t = f - Math.floor(f);
+    const a = this.samples[i], b = this.samples[j];
+    return {
+      x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t),
+      tx: lerp(a.tx, b.tx, t), ty: lerp(a.ty, b.ty, t),
+      nx: lerp(a.nx, b.nx, t), ny: lerp(a.ny, b.ny, t),
+    };
+  }
+
+  nearest(x, y, hint) {
+    const n = this.samples.length;
+    let best = -1, bestD = Infinity;
+    if (hint == null) {
+      for (let i = 0; i < n; i++) {
+        const sm = this.samples[i];
+        const d = (sm.x - x) * (sm.x - x) + (sm.y - y) * (sm.y - y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+    } else {
+      for (let k = -70; k <= 70; k++) {
+        const i = ((hint + k) % n + n) % n;
+        const sm = this.samples[i];
+        const d = (sm.x - x) * (sm.x - x) + (sm.y - y) * (sm.y - y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+    }
+    return best;
+  }
+
+  maxCurvatureAhead(s, dist) {
+    const n = this.samples.length;
+    const start = Math.floor(this.wrapS(s) / this.ds);
+    const count = Math.ceil(dist / this.ds);
+    let m = 0;
+    for (let k = 0; k < count; k++) {
+      const c = Math.abs(this.samples[(start + k) % n].curv);
+      if (c > m) m = c;
+    }
+    return m;
+  }
+}
+
+let nextCarId = 1;
+class Car {
+  constructor(def, track, x, y, angle, isPlayer) {
+    this.id = nextCarId++;
+    this.def = def;
+    this.track = track;
+    this.isPlayer = !!isPlayer;
+    this.name = def.name;
+    this.x = x; this.y = y; this.angle = angle;
+    this.vx = 0; this.vy = 0;
+    this.steerVisual = 0;
+    this.lap = 0;
+    this.nearIdx = track.nearest(x, y, null);
+    this.trackS = track.wrapS(this.nearIdx * track.ds);
+    this.lapStart = 0;
+    this.lapTimes = [];
+    this.finished = false;
+    this.finishTime = null;
+    this.offroad = false;
+    this.slip = 0;
+    this.speed = 0;
+    this.crashCooldown = 0;
+    this.ai = null;
+    this.onLap = null;
+  }
+
+  get forwardSpeed() { return this.vx * Math.cos(this.angle) + this.vy * Math.sin(this.angle); }
+  get progress() { return this.lap * this.track.length + this.trackS; }
+
+  updateLap(prevS, s) {
+    const L = this.track.length;
+    if (prevS > L * 0.75 && s < L * 0.25) {
+      this.lap++;
+      if (this.onLap) this.onLap(this.lap);
+    } else if (prevS < L * 0.25 && s > L * 0.75) {
+      this.lap--;
+    }
+  }
+
+  step(dt, ctrl) {
+    const track = this.track;
+    const cos = Math.cos(this.angle), sin = Math.sin(this.angle);
+    let vF = this.vx * cos + this.vy * sin;
+    let vL = -this.vx * sin + this.vy * cos;
+
+    this.nearIdx = track.nearest(this.x, this.y, this.nearIdx);
+    const sm = track.samples[this.nearIdx];
+    const dx = this.x - sm.x, dy = this.y - sm.y;
+    const lateral = dx * sm.nx + dy * sm.ny;
+    this.offroad = Math.abs(lateral) > track.width / 2 + 6;
+    const prevS = this.trackS;
+    this.trackS = track.wrapS(this.nearIdx * track.ds + (dx * sm.tx + dy * sm.ty));
+    this.updateLap(prevS, this.trackS);
+
+    const throttle = ctrl.throttle || 0;
+    const brake = ctrl.brake || 0;
+    const steer = ctrl.steer || 0;
+    const hb = ctrl.handbrake ? 1 : 0;
+
+    const maxF = this.offroad ? this.def.maxSpeed * 0.42 : this.def.maxSpeed;
+    let engine = throttle * this.def.accel * clamp(1 - vF / maxF, 0, 1);
+    if (throttle > 0 && vF < 0) engine = throttle * this.def.accel;
+    vF += engine * dt;
+    if (brake > 0) {
+      if (vF > 5) vF -= brake * 340 * dt;
+      else vF -= brake * this.def.accel * 0.55 * dt;
+    }
+    const dragK = this.offroad ? 2.4 : 0.35;
+    vF -= vF * dragK * dt;
+    if (throttle === 0 && brake === 0) vF -= vF * 0.4 * dt;
+    vF = clamp(vF, -this.def.maxSpeed * 0.3, maxF);
+
+    let gripNow = this.def.grip * (hb ? 0.22 : 1) * (this.offroad ? 0.55 : 1);
+    gripNow *= (1 - 0.35 * clamp(Math.abs(vF) / this.def.maxSpeed, 0, 1));
+    vL *= Math.exp(-gripNow * dt);
+
+    this.vx = vF * cos - vL * sin;
+    this.vy = vF * sin + vL * cos;
+
+    const sp = Math.abs(vF);
+    const authority = this.def.handling * clamp(sp / 90, 0, 1) * (1 - 0.45 * clamp(sp / this.def.maxSpeed, 0, 1));
+    this.angle += steer * authority * dt * (vF < -1 ? -1 : 1) * (hb ? 1.35 : 1);
+    this.steerVisual = lerp(this.steerVisual, steer, clamp(dt * 8, 0, 1));
+
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.speed = Math.hypot(this.vx, this.vy);
+    this.slip = Math.abs(vL);
+    if (this.crashCooldown > 0) this.crashCooldown -= dt;
+  }
+}
+
+function aiControls(car, raceTime, playerProgress) {
+  const ai = car.ai;
+  const track = car.track;
+  const speed = car.speed;
+  const look = 70 + speed * 0.5;
+  const t = track.pointAtDistance(car.trackS + look);
+  const desired = Math.atan2(t.y - car.y, t.x - car.x);
+  const steer = clamp(angleDiff(car.angle, desired) * 2.4, -1, 1);
+
+  const view = 120 + speed * 2.2;
+  const curv = Math.max(track.maxCurvatureAhead(car.trackS, view), 0.0001);
+  const latAccel = car.def.grip * 38 * ai.skill;
+  let target = Math.sqrt(latAccel / curv);
+  target = Math.min(target, car.def.maxSpeed * ai.pace);
+  if (playerProgress != null) {
+    const gap = playerProgress - car.progress;
+    target *= clamp(1 + gap / 12000, 0.92, 1.1);
+  }
+  target *= 1 + 0.03 * Math.sin(raceTime * 0.7 + ai.phase);
+
+  const fwd = car.forwardSpeed;
+  let throttle = 0, brake = 0;
+  if (fwd < target) throttle = clamp((target - fwd) / 40, 0, 1);
+  if (fwd > target * 1.12) { brake = clamp((fwd - target * 1.12) / 60, 0, 1); throttle = 0; }
+  return { throttle, brake, steer, handbrake: false };
+}
+
+function collideCars(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  const minDist = 34;
+  if (dist >= minDist || dist === 0) return 0;
+  const nx = dx / dist, ny = dy / dist;
+  const overlap = minDist - dist;
+  a.x -= nx * overlap / 2; a.y -= ny * overlap / 2;
+  b.x += nx * overlap / 2; b.y += ny * overlap / 2;
+  const relVel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+  if (relVel < 0) {
+    const j = -(1 + 0.4) * relVel / 2;
+    a.vx -= j * nx; a.vy -= j * ny;
+    b.vx += j * nx; b.vy += j * ny;
+    return Math.abs(relVel);
+  }
+  return 0;
+}
+
+const GEARS = [0, 0.24, 0.42, 0.6, 0.78, 1.01];
+function rpmOf(car) {
+  const f = clamp(car.forwardSpeed / car.def.maxSpeed, 0, 1);
+  let g = 0;
+  while (g < GEARS.length - 2 && f > GEARS[g + 1]) g++;
+  const rpm01 = clamp((f - GEARS[g]) / (GEARS[g + 1] - GEARS[g]), 0, 1);
+  return { gear: g + 1, rpm01: 0.18 + 0.82 * rpm01, frac: f };
+}
+
+class GameAudio {
+  constructor() { this.ctx = null; this.muted = false; }
+
+  ensure() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.9;
+    this.master.connect(ctx.destination);
+
+    this.engineGain = ctx.createGain();
+    this.engineGain.gain.value = 0;
+    this.engineFilter = ctx.createBiquadFilter();
+    this.engineFilter.type = 'lowpass';
+    this.engineFilter.frequency.value = 600;
+    this.osc1 = ctx.createOscillator();
+    this.osc1.type = 'sawtooth';
+    this.osc2 = ctx.createOscillator();
+    this.osc2.type = 'square';
+    const g2 = ctx.createGain(); g2.gain.value = 0.4;
+    this.osc1.connect(this.engineFilter);
+    this.osc2.connect(g2); g2.connect(this.engineFilter);
+    this.engineFilter.connect(this.engineGain);
+    this.engineGain.connect(this.master);
+    this.osc1.start(); this.osc2.start();
+
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+
+    this.screechSrc = ctx.createBufferSource();
+    this.screechSrc.buffer = buf; this.screechSrc.loop = true;
+    this.screechFilter = ctx.createBiquadFilter();
+    this.screechFilter.type = 'bandpass';
+    this.screechFilter.frequency.value = 2200;
+    this.screechFilter.Q.value = 2.5;
+    this.screechGain = ctx.createGain();
+    this.screechGain.gain.value = 0;
+    this.screechSrc.connect(this.screechFilter);
+    this.screechFilter.connect(this.screechGain);
+    this.screechGain.connect(this.master);
+    this.screechSrc.start();
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.value = m ? 0 : 0.9;
+  }
+
+  updateEngine(rpm01, throttle, active) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const f = 42 + rpm01 * 165;
+    this.osc1.frequency.setTargetAtTime(f, t, 0.03);
+    this.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.03);
+    this.engineFilter.frequency.setTargetAtTime(350 + throttle * 1400 + rpm01 * 900, t, 0.05);
+    const vol = active ? 0.045 + throttle * 0.06 + rpm01 * 0.035 : 0;
+    this.engineGain.gain.setTargetAtTime(vol, t, 0.08);
+  }
+
+  updateScreech(slip, offroad, active) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const amount = active ? clamp((slip - 25) / 110, 0, 1) : 0;
+    this.screechGain.gain.setTargetAtTime(amount * (offroad ? 0.1 : 0.22), t, 0.05);
+    this.screechFilter.frequency.setTargetAtTime(offroad ? 500 : 2200, t, 0.05);
+  }
+
+  beep(freq, dur, vol) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square'; osc.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(g); g.connect(this.master);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  }
+
+  crash(intensity) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const vol = clamp(intensity / 250, 0.05, 0.5);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 900;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t); src.stop(t + 0.3);
+    const osc = ctx.createOscillator();
+    const og = ctx.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(90, t);
+    osc.frequency.exponentialRampToValueAtTime(40, t + 0.18);
+    og.gain.setValueAtTime(vol, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    osc.connect(og); og.connect(this.master);
+    osc.start(t); osc.stop(t + 0.22);
+  }
+
+  silenceCars() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.engineGain.gain.setTargetAtTime(0, t, 0.1);
+    this.screechGain.gain.setTargetAtTime(0, t, 0.1);
+  }
+}
+
+// ===== UI =====
+
+const $ = id => document.getElementById(id);
+const canvas = $('game-canvas');
+const ctx2d = canvas.getContext('2d');
+const mini = $('minimap');
+const miniCtx = mini.getContext('2d');
+const track = new Track();
+const audio = new GameAudio();
+
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) e.preventDefault();
+  if (e.key === 'Escape') togglePause();
+  if (e.key.toLowerCase() === 'm') toggleMute();
+});
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const Race = {
+  state: 'menu',
+  mode: 'race',
+  cars: [],
+  player: null,
+  time: 0,
+  laps: 3,
+  countdown: 0,
+  lastCount: 4,
+  positions: [],
+  pausedFrom: null,
+};
+
+function playerControls() {
+  const left = keys['a'] || keys['arrowleft'];
+  const right = keys['d'] || keys['arrowright'];
+  return {
+    throttle: (keys['w'] || keys['arrowup']) ? 1 : 0,
+    brake: (keys['s'] || keys['arrowdown']) ? 1 : 0,
+    steer: (right ? 1 : 0) - (left ? 1 : 0),
+    handbrake: !!keys[' '],
+  };
+}
+
+function startRace(mode) {
+  audio.ensure();
+  Race.mode = mode;
+  Race.cars = [];
+  Race.time = 0;
+  Race.laps = 3;
+  Race.state = 'countdown';
+  Race.countdown = 3.99;
+  Race.lastCount = 4;
+  Race.recordAtStart = Save.data.bestLap;
+
+  const def = carDef(Save.data.selected);
+  const grid = [
+    { s: 50, lat: -32 }, { s: 50, lat: 32 },
+    { s: 110, lat: -32 }, { s: 110, lat: 32 },
+  ];
+  const aiDefs = [carDef('coupe'), carDef('muscle'), carDef('super')];
+  const skills = [0.97, 0.93, 0.89];
+  const order = mode === 'race' ? [0, 1, 2, 3] : [3];
+
+  order.forEach(slot => {
+    const g = grid[slot];
+    const p = track.pointAtDistance(g.s);
+    const x = p.x + p.nx * g.lat, y = p.y + p.ny * g.lat;
+    const angle = Math.atan2(p.ty, p.tx);
+    const isPlayer = slot === 3;
+    const car = new Car(isPlayer ? def : aiDefs[slot], track, x, y, angle, isPlayer);
+    if (isPlayer) car.name = def.name;
+    else {
+      car.name = ['Rival Vega', 'Rival Toro', 'Rival Blade'][slot];
+      car.ai = { skill: skills[slot], pace: skills[slot], phase: slot * 2.1 };
+    }
+    car.onLap = lap => onLap(car, lap);
+    Race.cars.push(car);
+    if (isPlayer) Race.player = car;
+  });
+
+  showScreen(null);
+  $('hud').classList.remove('hidden');
+  $('countdown').classList.remove('hidden');
+  updateHudStatic();
+}
+
+function onLap(car, lap) {
+  const lapTime = Race.time - car.lapStart;
+  car.lapStart = Race.time;
+  car.lapTimes.push(lapTime);
+  if (car.isPlayer) {
+    if (Save.data.bestLap == null || lapTime < Save.data.bestLap) {
+      Save.data.bestLap = lapTime;
+      Save.save();
+      showMessage('NEW LAP RECORD! ' + fmtTime(lapTime));
+      audio.beep(990, 0.25, 0.15);
+    } else {
+      showMessage('Lap ' + lap + ': ' + fmtTime(lapTime));
+    }
+  }
+  if (lap >= Race.laps && !car.finished) {
+    car.finished = true;
+    car.finishTime = Race.time;
+    if (car.isPlayer) finishRace();
+  }
+}
+
+function finishRace() {
+  Race.state = 'finished';
+  audio.silenceCars();
+  const player = Race.player;
+  const sorted = [...Race.cars].sort((a, b) => {
+    if (a.finished && b.finished) return a.finishTime - b.finishTime;
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.progress - a.progress;
+  });
+  const pos = sorted.indexOf(player) + 1;
+  const total = player.finishTime;
+
+  let starsEarned = 0;
+  const newRecords = [];
+  if (Race.mode === 'race') {
+    starsEarned = [3, 2, 1, 0][pos - 1] || 0;
+    Save.data.races++;
+    if (pos === 1) Save.data.wins++;
+    if (Save.data.bestRace == null || total < Save.data.bestRace) {
+      Save.data.bestRace = total;
+      newRecords.push('race');
+    }
+  } else {
+    const playerBest = Math.min(...player.lapTimes);
+    if (Race.recordAtStart == null || playerBest < Race.recordAtStart) {
+      starsEarned = 1;
+      newRecords.push('lap');
+    }
+  }
+  Save.data.stars += starsEarned;
+
+  const unlocks = [];
+  for (const c of CARS) {
+    if (Save.data.stars >= c.unlockStars && !Save.data.unlocked.includes(c.id)) {
+      Save.data.unlocked.push(c.id);
+      unlocks.push(c.name);
+    }
+  }
+  Save.save();
+
+  $('results-title').textContent = Race.mode === 'race'
+    ? ['🥇 Victory!', '🥈 2nd place', '🥉 3rd place', '4th place'][pos - 1]
+    : '⏱️ Time Trial complete';
+  const rows = $('results-rows');
+  rows.innerHTML = '';
+  if (Race.mode === 'race') {
+    sorted.forEach((c, i) => {
+      const div = document.createElement('div');
+      div.className = 'result-row' + (c.isPlayer ? ' me' : '');
+      const time = c.finished ? fmtTime(c.finishTime) : 'DNF';
+      div.innerHTML = '<span>' + (i + 1) + '. ' + c.name + '</span><span>' + time + '</span>';
+      rows.appendChild(div);
+    });
+  }
+  const best = document.createElement('div');
+  best.className = 'result-row me';
+  best.innerHTML = '<span>Your best lap</span><span>' + fmtTime(Math.min(...player.lapTimes)) +
+    (newRecords.includes('lap') ? ' <span class="new-record">NEW RECORD!</span>' : '') + '</span>';
+  rows.appendChild(best);
+  const totalRow = document.createElement('div');
+  totalRow.className = 'result-row me';
+  totalRow.innerHTML = '<span>Total time</span><span>' + fmtTime(total) + (newRecords.includes('race') ? ' <span class="new-record">NEW RECORD!</span>' : '') + '</span>';
+  rows.appendChild(totalRow);
+
+  $('results-stars').textContent = '⭐ +' + starsEarned + ' stars  (' + Save.data.stars + ' total)';
+  $('results-unlocks').innerHTML = unlocks.length ? '🚗 Unlocked: ' + unlocks.join(', ') : '';
+  showScreen('screen-results');
+  $('hud').classList.add('hidden');
+  audio.beep(660, 0.2); setTimeout(() => audio.beep(880, 0.35), 200);
+}
+
+function updateRace(dt) {
+  if (Race.state === 'countdown') {
+    Race.countdown -= dt;
+    const n = Math.ceil(Race.countdown);
+    if (n !== Race.lastCount && n > 0) {
+      Race.lastCount = n;
+      $('countdown-text').textContent = n;
+      $('countdown-text').classList.remove('go');
+      audio.beep(440, 0.15);
+    }
+    if (Race.countdown <= 0) {
+      Race.state = 'racing';
+      $('countdown-text').textContent = 'GO!';
+      $('countdown-text').classList.add('go');
+      audio.beep(880, 0.4, 0.22);
+      setTimeout(() => $('countdown').classList.add('hidden'), 700);
+    }
+    return;
+  }
+  if (Race.state !== 'racing') return;
+
+  Race.time += dt;
+  const player = Race.player;
+
+  for (const car of Race.cars) {
+    if (car.finished) continue;
+    let ctrl;
+    if (car.isPlayer) ctrl = playerControls();
+    else ctrl = aiControls(car, Race.time, player.progress);
+    car.step(dt, ctrl);
+  }
+
+  for (let i = 0; i < Race.cars.length; i++) {
+    for (let j = i + 1; j < Race.cars.length; j++) {
+      const impact = collideCars(Race.cars[i], Race.cars[j]);
+      if (impact > 60) {
+        const involvesPlayer = Race.cars[i].isPlayer || Race.cars[j].isPlayer;
+        if (involvesPlayer) {
+          const car = Race.cars[i].isPlayer ? Race.cars[i] : Race.cars[j];
+          if (car.crashCooldown <= 0) {
+            audio.crash(impact);
+            car.crashCooldown = 0.4;
+          }
+        }
+      }
+    }
+  }
+
+  updatePositions();
+  updateHud();
+  updateAudio();
+}
+
+function updatePositions() {
+  Race.positions = [...Race.cars].sort((a, b) => {
+    if (a.finished && b.finished) return a.finishTime - b.finishTime;
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.progress - a.progress;
+  });
+}
+
+function updateAudio() {
+  const p = Race.player;
+  if (!p) return;
+  const { rpm01 } = rpmOf(p);
+  const throttle = playerControls().throttle;
+  const active = Race.state === 'racing' && !p.finished;
+  audio.updateEngine(rpm01, throttle, active);
+  audio.updateScreech(p.slip, p.offroad, active && p.speed > 40);
+}
+
+let messageTimer = null;
+function showMessage(text) {
+  const el = $('hud-message');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function updateHudStatic() {
+  $('hud-lap').textContent = 'LAP 1/' + Race.laps;
+}
+
+function updateHud() {
+  const p = Race.player;
+  const lapNum = clamp(p.lap + 1, 1, Race.laps);
+  $('hud-lap').textContent = 'LAP ' + lapNum + '/' + Race.laps;
+  const pos = Race.positions.indexOf(p) + 1;
+  $('hud-pos').textContent = 'POS ' + pos + '/' + Race.cars.length;
+  const lapProgress = clamp(p.trackS / track.length, 0, 1);
+  const totalProgress = clamp((p.lap + lapProgress) / Race.laps, 0, 1);
+  $('hud-progress').style.width = (totalProgress * 100).toFixed(1) + '%';
+  const lapTime = Race.time - p.lapStart;
+  $('hud-laptime').textContent = fmtTime(lapTime);
+  $('hud-bestlap').textContent = fmtTime(p.lapTimes.length ? Math.min(...p.lapTimes) : (Save.data.bestLap != null ? Save.data.bestLap : null));
+  $('hud-total').textContent = fmtTime(Race.time);
+  const kmh = Math.round(Math.abs(p.forwardSpeed) * 0.75);
+  $('hud-speed').innerHTML = kmh + ' <small>km/h</small>';
+  const { gear, rpm01 } = rpmOf(p);
+  $('hud-gear').textContent = p.forwardSpeed < -1 ? 'R' : String(gear);
+  $('hud-rpm').style.width = (rpm01 * 100).toFixed(0) + '%';
+}
+
+function showScreen(id) {
+  for (const el of document.querySelectorAll('.screen')) el.classList.add('hidden');
+  if (id) $(id).classList.remove('hidden');
+}
+
+function goMenu() {
+  Race.state = 'menu';
+  Race.cars = [];
+  Race.player = null;
+  audio.silenceCars();
+  $('hud').classList.add('hidden');
+  $('countdown').classList.add('hidden');
+  $('menu-stars').textContent = Save.data.stars;
+  $('menu-bestlap').textContent = fmtTime(Save.data.bestLap);
+  $('menu-bestrace').textContent = fmtTime(Save.data.bestRace);
+  showScreen('screen-menu');
+}
+
+function togglePause() {
+  if (Race.state === 'racing' || Race.state === 'countdown') {
+    Race.pausedFrom = Race.state;
+    Race.state = 'paused';
+    showScreen('screen-pause');
+    audio.silenceCars();
+  } else if (Race.state === 'paused') {
+    Race.state = Race.pausedFrom;
+    showScreen(null);
+  }
+}
+
+function toggleMute() {
+  Save.data.muted = !Save.data.muted;
+  Save.save();
+  audio.setMuted(Save.data.muted);
+  $('btn-mute').textContent = Save.data.muted ? '🔇' : '🔊';
+}
+
+function renderGarage() {
+  $('garage-stars').textContent = '⭐ ' + Save.data.stars + ' stars';
+  const next = CARS.find(c => !Save.data.unlocked.includes(c.id));
+  if (next) {
+    const prev = CARS[CARS.indexOf(next) - 1];
+    const base = prev ? prev.unlockStars : 0;
+    const have = clamp(Save.data.stars - base, 0, next.unlockStars - base);
+    const need = next.unlockStars - base;
+    $('garage-next-label').textContent = 'Next unlock: ' + next.name + ' — ' + Save.data.stars + '/' + next.unlockStars + ' stars';
+    $('garage-next-bar').style.width = (have / need * 100).toFixed(1) + '%';
+  } else {
+    $('garage-next-label').textContent = 'All cars unlocked. You legend.';
+    $('garage-next-bar').style.width = '100%';
+  }
+  const container = $('garage-cars');
+  container.innerHTML = '';
+  const stats = [
+    ['Speed', c => c.maxSpeed / 450],
+    ['Accel', c => c.accel / 205],
+    ['Handling', c => c.handling / 3.5],
+    ['Grip', c => c.grip / 12],
+  ];
+  for (const c of CARS) {
+    const unlocked = Save.data.unlocked.includes(c.id);
+    const card = document.createElement('div');
+    card.className = 'car-card' + (unlocked ? '' : ' locked');
+    let statHtml = '';
+    for (const [label, fn] of stats) {
+      statHtml += '<div class="stat-row"><label>' + label + '</label><div class="bar"><div style="width:' +
+        (fn(c) * 100).toFixed(0) + '%"></div></div></div>';
+    }
+    let status, btn;
+    if (!unlocked) {
+      status = '🔒 Unlocks at ' + c.unlockStars + ' stars';
+      btn = '<button class="big-btn" disabled>Locked</button>';
+    } else if (Save.data.selected === c.id) {
+      status = '✔ Selected';
+      btn = '<button class="big-btn selected" disabled>In use</button>';
+    } else {
+      status = '';
+      btn = '<button class="big-btn select-car" data-car="' + c.id + '">Select</button>';
+    }
+    card.innerHTML =
+      '<div class="car-name">' + c.name + '</div>' +
+      '<div class="car-swatch" style="background:' + c.color + '"></div>' +
+      '<div class="car-desc">' + c.desc + '</div>' + statHtml +
+      '<div class="car-status">' + status + '</div>' + btn;
+    container.appendChild(card);
+  }
+  container.querySelectorAll('.select-car').forEach(btn => {
+    btn.addEventListener('click', () => {
+      Save.data.selected = btn.dataset.car;
+      Save.save();
+      audio.ensure(); audio.beep(660, 0.08, 0.1);
+      renderGarage();
+    });
+  });
+}
+
+function renderRecords() {
+  $('rec-bestlap').textContent = fmtTime(Save.data.bestLap);
+  $('rec-bestrace').textContent = fmtTime(Save.data.bestRace);
+  $('rec-races').textContent = Save.data.races;
+  $('rec-wins').textContent = Save.data.wins;
+}
+
+$('btn-race').addEventListener('click', () => startRace('race'));
+$('btn-tt').addEventListener('click', () => startRace('tt'));
+$('btn-garage').addEventListener('click', () => { renderGarage(); showScreen('screen-garage'); });
+$('btn-records').addEventListener('click', () => { renderRecords(); showScreen('screen-records'); });
+$('btn-resume').addEventListener('click', togglePause);
+$('btn-restart').addEventListener('click', () => startRace(Race.mode));
+$('btn-quit').addEventListener('click', goMenu);
+$('btn-again').addEventListener('click', () => startRace(Race.mode));
+$('btn-pause').addEventListener('click', togglePause);
+$('btn-mute').addEventListener('click', toggleMute);
+$('btn-reset-records').addEventListener('click', () => {
+  if (confirm('Reset all records, stars and unlocks?')) {
+    const muted = Save.data.muted;
+    Save.data = Object.assign({}, DEFAULT_SAVE, { muted });
+    Save.save();
+    renderRecords();
+  }
+});
+document.querySelectorAll('[data-back="menu"]').forEach(btn => btn.addEventListener('click', goMenu));
+
+const trackPath = new Path2D();
+track.samples.forEach((sm, i) => {
+  if (i === 0) trackPath.moveTo(sm.x, sm.y);
+  else trackPath.lineTo(sm.x, sm.y);
+});
+trackPath.closePath();
+
+const curbRed = new Path2D(), curbWhite = new Path2D();
+for (const side of [-1, 1]) {
+  for (let i = 0; i < track.samples.length; i += 4) {
+    const a = track.samples[i], b = track.samples[(i + 4) % track.samples.length];
+    const off = side * (track.width / 2 + 3);
+    const path = (Math.floor(a.s / 36) % 2 === 0) ? curbRed : curbWhite;
+    path.moveTo(a.x + a.nx * off, a.y + a.ny * off);
+    path.lineTo(b.x + b.nx * off, b.y + b.ny * off);
+  }
+}
+
+function drawCar(c, isPlayerCar) {
+  ctx2d.save();
+  ctx2d.translate(c.x, c.y);
+  ctx2d.rotate(c.angle);
+  ctx2d.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx2d.beginPath();
+  ctx2d.ellipse(2, 4, 26, 13, 0, 0, TAU);
+  ctx2d.fill();
+  ctx2d.fillStyle = '#151a1e';
+  const wheel = (wx, wy, turn) => {
+    ctx2d.save();
+    ctx2d.translate(wx, wy);
+    if (turn) ctx2d.rotate(c.steerVisual * 0.5);
+    ctx2d.fillRect(-6, -3, 12, 6);
+    ctx2d.restore();
+  };
+  wheel(14, -12, true); wheel(14, 12, true);
+  wheel(-14, -12, false); wheel(-14, 12, false);
+  ctx2d.fillStyle = c.def.color;
+  ctx2d.beginPath();
+  ctx2d.roundRect(-22, -11, 44, 22, 6);
+  ctx2d.fill();
+  ctx2d.fillStyle = 'rgba(20,30,40,0.85)';
+  ctx2d.beginPath();
+  ctx2d.roundRect(-6, -8, 18, 16, 4);
+  ctx2d.fill();
+  ctx2d.fillStyle = '#ffe9a8';
+  ctx2d.fillRect(20, -8, 3, 5);
+  ctx2d.fillRect(20, 3, 3, 5);
+  ctx2d.fillStyle = '#ff5252';
+  ctx2d.fillRect(-22, -8, 3, 5);
+  ctx2d.fillRect(-22, 3, 3, 5);
+  ctx2d.restore();
+  if (isPlayerCar) {
+    ctx2d.fillStyle = '#ffffff';
+    ctx2d.beginPath();
+    ctx2d.moveTo(c.x, c.y - 34);
+    ctx2d.lineTo(c.x - 6, c.y - 44);
+    ctx2d.lineTo(c.x + 6, c.y - 44);
+    ctx2d.closePath();
+    ctx2d.fill();
+  }
+}
+
+function renderWorld() {
+  ctx2d.fillStyle = '#2e7d32';
+  ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+
+  const p = Race.player;
+  ctx2d.save();
+  if (p && (Race.state === 'racing' || Race.state === 'countdown' || Race.state === 'paused' || Race.state === 'finished')) {
+    ctx2d.translate(canvas.width / 2, canvas.height / 2);
+    ctx2d.rotate(-(p.angle + Math.PI / 2));
+    ctx2d.translate(-p.x, -p.y);
+  } else {
+    const scale = Math.min(canvas.width / 2200, canvas.height / 1800);
+    ctx2d.translate(canvas.width / 2, canvas.height / 2);
+    ctx2d.rotate(-0.5 + Math.sin(performance.now() / 8000) * 0.08);
+    ctx2d.scale(scale, scale);
+    ctx2d.translate(-900, -700);
+  }
+
+  ctx2d.strokeStyle = '#37474f';
+  ctx2d.lineWidth = track.width + 16;
+  ctx2d.lineJoin = 'round';
+  ctx2d.stroke(trackPath);
+  ctx2d.strokeStyle = '#455a64';
+  ctx2d.lineWidth = track.width;
+  ctx2d.stroke(trackPath);
+  ctx2d.lineWidth = 3;
+  ctx2d.strokeStyle = '#eceff1';
+  ctx2d.save();
+  ctx2d.setLineDash([26, 26]);
+  ctx2d.stroke(trackPath);
+  ctx2d.restore();
+  ctx2d.lineWidth = 5;
+  ctx2d.strokeStyle = '#e53935';
+  ctx2d.stroke(curbRed);
+  ctx2d.strokeStyle = '#f5f5f5';
+  ctx2d.stroke(curbWhite);
+
+  const s0 = track.samples[0];
+  ctx2d.save();
+  ctx2d.translate(s0.x, s0.y);
+  ctx2d.rotate(Math.atan2(s0.ty, s0.tx));
+  const cols = 10, cell = track.width / cols;
+  for (let r = 0; r < 2; r++) {
+    for (let cIdx = 0; cIdx < cols; cIdx++) {
+      ctx2d.fillStyle = (r + cIdx) % 2 === 0 ? '#ffffff' : '#212121';
+      ctx2d.fillRect(-cell + r * cell, -track.width / 2 + cIdx * cell, cell, cell);
+    }
+  }
+  ctx2d.restore();
+
+  for (const car of Race.cars) drawCar(car, car.isPlayer);
+  ctx2d.restore();
+}
+
+function renderMinimap() {
+  miniCtx.clearRect(0, 0, mini.width, mini.height);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const sm of track.samples) {
+    minX = Math.min(minX, sm.x); maxX = Math.max(maxX, sm.x);
+    minY = Math.min(minY, sm.y); maxY = Math.max(maxY, sm.y);
+  }
+  const pad = 14;
+  const scale = Math.min((mini.width - pad * 2) / (maxX - minX), (mini.height - pad * 2) / (maxY - minY));
+  const ox = pad + ((mini.width - pad * 2) - (maxX - minX) * scale) / 2;
+  const oy = pad + ((mini.height - pad * 2) - (maxY - minY) * scale) / 2;
+  const tx = x => ox + (x - minX) * scale;
+  const ty = y => oy + (y - minY) * scale;
+  miniCtx.strokeStyle = '#546e7a';
+  miniCtx.lineWidth = 5;
+  miniCtx.lineJoin = 'round';
+  miniCtx.beginPath();
+  track.samples.forEach((sm, i) => {
+    if (i === 0) miniCtx.moveTo(tx(sm.x), ty(sm.y));
+    else miniCtx.lineTo(tx(sm.x), ty(sm.y));
+  });
+  miniCtx.closePath();
+  miniCtx.stroke();
+  for (const car of Race.cars) {
+    miniCtx.fillStyle = car.isPlayer ? '#ffffff' : '#ff7043';
+    miniCtx.beginPath();
+    miniCtx.arc(tx(car.x), ty(car.y), car.isPlayer ? 4.5 : 3.5, 0, TAU);
+    miniCtx.fill();
+  }
+}
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+  if (Race.state !== 'paused') updateRace(dt);
+  renderWorld();
+  if (Race.cars.length) renderMinimap();
+  requestAnimationFrame(frame);
+}
+
+$('btn-mute').textContent = Save.data.muted ? '🔇' : '🔊';
+audio.setMuted(Save.data.muted);
+goMenu();
+requestAnimationFrame(frame);
