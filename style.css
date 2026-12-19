@@ -113,7 +113,7 @@ h2 { font-size: 34px; font-style: italic; letter-spacing: 2px; }
 
 #hud-times { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
 
-#hud-bottom { position: absolute; bottom: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: flex-end; }
+#hud-bottom { position: absolute; top: 64px; right: 12px; }
 #hud-speedbox { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
 #hud-gear { font-size: 26px; font-weight: 800; color: #40c4ff; width: 30px; text-align: center; }
 #hud-speed { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 110px; }
