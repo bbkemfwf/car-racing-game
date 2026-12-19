@@ -30,6 +30,9 @@ for (const idx of [0, 100, 500, track.samples.length - 1]) {
 let maxC = 0;
 for (let s = 0; s < track.length; s += 50) maxC = Math.max(maxC, track.maxCurvatureAhead(s, 200));
 check('track has corners (curvature > 0.002)', maxC > 0.002);
+let straightSamples = 0;
+for (const sm of track.samples) if (Math.abs(sm.curv) < 0.0001) straightSamples++;
+check('track has long straight sections', straightSamples > track.samples.length * 0.5);
 
 let minD = Infinity;
 const n = track.samples.length;
