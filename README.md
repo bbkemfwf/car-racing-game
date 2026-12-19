@@ -4,9 +4,9 @@ A first-person browser racing game with a Forza-inspired cockpit, built with HTM
 
 ## Features
 
-- **First-person cockpit view**: pseudo-3D road rendering with curbs, lane markings, distance fog, sky, sun and clouds
-- **Detailed dashboard**: animated steering wheel, circular speedometer with needle, gear indicator, RPM shift lights
-- **Rich roadside world**: trees, barriers, tire stacks, corner chevron signs, billboards, and a start/finish gantry
+- **First-person cockpit view**: pseudo-3D concrete road rendering with long straight sections, concrete shoulders, distance fog, sky, sun and clouds
+- **Detailed dashboard**: branded three-spoke steering wheel, tachometer, circular speedometer, gear indicator, center screen and RPM shift lights
+- **Concrete roadside world**: barriers, tire stacks, corner chevron signs, billboards, and a start/finish gantry
 - **Race mode**: 3 laps against 3 AI bots with corner-speed logic, braking lights and subtle rubber-banding
 - **Time trial mode**: persistent best-lap and best-race records (localStorage, per browser)
 - **5 unlockable cars**: Rusty Hatch → Street Coupe → Muscle Car → Supercar → Hypercar, unlocked with stars earned from race positions
