@@ -1,25 +1,30 @@
 # Async Rush — Car Racing Game
 
-A realistic browser racing game built with HTML5 Canvas and Web Audio.
+A first-person browser racing game with a Forza-inspired cockpit, built with HTML5 Canvas and Web Audio. No dependencies, no build step.
 
 ## Features
 
-- Realistic driving physics: acceleration, braking, drifting, tire grip
-- Race mode with 3-lap races, lap times, and saved record times
-- Time trial mode for chasing your personal best
-- AI bot opponents with distinct skill levels
-- Unlockable cars with different speed/acceleration/handling stats
-- Progress bars for race progress and car unlocks
-- Fully synthesized engine, tire screech, collision, and countdown sounds (Web Audio API, no external files)
+- **First-person cockpit view**: pseudo-3D road rendering with curbs, lane markings, distance fog, sky, sun and clouds
+- **Detailed dashboard**: animated steering wheel, circular speedometer with needle, gear indicator, RPM shift lights
+- **Rich roadside world**: trees, barriers, tire stacks, corner chevron signs, billboards, and a start/finish gantry
+- **Race mode**: 3 laps against 3 AI bots with corner-speed logic, braking lights and subtle rubber-banding
+- **Time trial mode**: persistent best-lap and best-race records (localStorage, per browser)
+- **5 unlockable cars**: Rusty Hatch → Street Coupe → Muscle Car → Supercar → Hypercar, unlocked with stars earned from race positions
+- **Owner mode**: toggle in the Garage to unlock every car instantly
+- **Progress bars**: race progress, RPM, and unlock progress
+- **Fully synthesized audio**: RPM/gear-based engine note, tire screech on drifts, crash impacts, countdown beeps — no audio files
+- **Live HUD**: position, lap, current/last/best/total times, minimap with car dots
+- Animated first-person flyover of the track behind the menus
 
 ## Playing
 
-Open `index.html` in any modern browser. No build step or dependencies required.
+Open `index.html` in any modern browser, or serve the folder with any static file server.
 
 Controls: **W/↑** throttle · **S/↓** brake · **A D/← →** steer · **SPACE** handbrake · **ESC** pause · **M** mute
 
 ## Tech
 
 - `index.html` / `style.css` — UI, HUD, menus
-- `game.js` — track spline, car physics, AI drivers, lap/record logic, Web Audio sound engine
-- Progress (stars, unlocks, records) is saved to `localStorage`
+- `game.js` — track spline, car physics, AI drivers, pseudo-3D projection renderer, cockpit, Web Audio sound engine
+- `tests/logic.test.cjs` — Node smoke tests for the pure logic (run with `node tests/logic.test.cjs`)
+- Progress (stars, unlocks, records) is saved to `localStorage` — each browser has its own save
