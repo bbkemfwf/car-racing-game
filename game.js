@@ -956,8 +956,8 @@ function drawRoadScene(cam) {
     ctx2d.beginPath();
     ctx2d.moveTo(a1.sx, a1.sy);
     ctx2d.lineTo(a2.sx, a2.sy);
-    ctx2d.lineTo(b2.sx, b2.sy);
     ctx2d.lineTo(b1.sx, b1.sy);
+    ctx2d.lineTo(b2.sx, b2.sy);
     ctx2d.closePath();
     ctx2d.fill();
   };
